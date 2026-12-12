@@ -193,3 +193,23 @@ end;
 $$;
 revoke execute on function public.confirm_tester(uuid) from public, anon;
 grant execute on function public.confirm_tester(uuid) to authenticated;
+
+-- ==== keepalive（2026-12-13 追加。無料枠の自動停止対策の実験） ====
+-- 無料枠は「過去1週間に十分なDB活動がない」と停止する。1日1回の読み取りでは止まったため、
+-- 外部から1日数回、書き込みを伴うアクセスを行う（ops/keepalive.js）。
+-- 未ログインで呼べる入口だが、できるのは1行の時刻更新だけ（引数なし・行は増えない）。
+create table public.keepalive (
+  id boolean primary key default true check (id), -- 常に1行
+  pinged_at timestamptz not null default now()
+);
+alter table public.keepalive enable row level security; -- ポリシーなし = 直接の読み書きは不可
+revoke all on public.keepalive from public, anon, authenticated;
+insert into public.keepalive default values;
+
+create function public.ping_keepalive() returns timestamptz
+language sql security definer set search_path = '' as $$
+  -- where 必須: anon には条件なしの UPDATE を拒否する設定（safeupdate）が効いている
+  update public.keepalive set pinged_at = now() where id returning pinged_at;
+$$;
+revoke execute on function public.ping_keepalive() from public, authenticated;
+grant execute on function public.ping_keepalive() to anon;
